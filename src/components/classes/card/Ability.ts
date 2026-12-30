@@ -14,7 +14,6 @@ export class Ability {
   stackRequirement: number = 0;
   requirement: number | string = 0;
   requirementType: AbilityType | null = null;
-  abilityRequirement: number | string | null = null;
   multiplier: number = 0;
   chance: number = 0;
   type: string = "";
@@ -47,7 +46,6 @@ export class Ability {
     this.stackRequirement = data.stackRequirement;
     this.requirement = data.requirement;
     this.requirementType = data.requirementType as AbilityType;
-    this.abilityRequirement = data.abilityRequirement ?? null;
     this.multiplier = data.multiplier;
     this.chance = data.chance;
     this.type = data.type;

@@ -70,28 +70,15 @@ export class CardIndex {
       return new Ability(ability);
     });
 
-    const upgradesI = card.upgrades[0].map((u: string) => {
-      const upgrade = UpgradeJSON.find((upgr: any) => upgr.id === u);
-      if (!upgrade) {
-        throw new ErrorHandler(
-          "Upgrades",
-          `Upgrade id not found: ${u}`,
-          ErrorType.Value
-        );
-      }
-      return new Upgrade(upgrade);
-    });
-    const upgradesII = card.upgrades[1].map((u: string) => {
-      const upgrade = UpgradeJSON.find((upgr: any) => upgr.id === u);
-      if (!upgrade) {
-        throw new ErrorHandler(
-          "Upgrades",
-          `Upgrade id not found: ${u}`,
-          ErrorType.Value
-        );
-      }
-      return new Upgrade(upgrade);
-    });
+    function GetUpgrades(ids: string[]): Upgrade[] {
+      return ids.map((id) => {
+        const upgrade = UpgradeJSON.find((item: Upgrade) => item.id === id);
+        if (!upgrade) {
+          throw new ErrorHandler("Upgrades", "Upgrade id not found: " + id, ErrorType.Value);
+        }
+        return new Upgrade(upgrade);
+      });
+    }
 
     const data: CardData = {
       title: card.title,
@@ -100,7 +87,7 @@ export class CardIndex {
       rarity: cardRarity,
       type: cardType,
       multiplier: card.multiplier,
-      upgrades: [upgradesI, upgradesII],
+      upgrades: [GetUpgrades(card.upgrades[0]), GetUpgrades(card.upgrades[1])],
       weaknesses: weaknesses,
       abilities: abilities,
     };

@@ -1,25 +1,32 @@
-import { Ability, AbilityType } from "../card/Ability";
+import { AbilityType } from "../card/Ability";
 import { Card, CardData } from "../card/Card";
 import { CardType, CardTypeHandler } from "../card/Type";
-import { Weakness, WeaknessType } from "../card/Weakness";
+import { WeaknessType } from "../card/Weakness";
 import { CardIndex } from "../CardIndex";
 import { Dice } from "../dice/Dice";
 import { Action } from "../Action";
 import { ErrorHandler, ErrorType } from "../ErrorHandler";
-import { Game, UpdateType } from "../Game";
-import { DeckData } from "./DeckData";
 
+export type DeckUpdate = "deck" | "choices";
+
+/** Holds the cards in play and the current draw. */
 export class Deck {
   cards: DeckCard[] = [];
   choices: Card[] = [];
   timesChosen: number = 0;
 
-  onDeckLoaded: Action = new Action();
+  readonly onChanged = new Action<[DeckUpdate]>();
   onCardAdded: Action = new Action();
   onCardRemoved: Action = new Action();
 
-  constructor(data: DeckData | undefined = undefined) {
-    // You can initialize deck from data if needed
+  /** Picks one of the drawn cards and discards the remaining choices. */
+  PickCard(index: number): boolean {
+    const choice = this.choices[index];
+    if (!choice) return false;
+
+    this.choices = [];
+    this.AddCard(choice.data.title, 1);
+    return true;
   }
 
   /**
@@ -28,19 +35,18 @@ export class Deck {
    * @param amount The amount of cards to add
    */
   AddCard(title: string, amount: number) {
-    const card = this.cards.find((c) => c.data?.title === title);
+    if (!Number.isInteger(amount) || amount <= 0) return;
 
-    if (card) {
-      card.stack += amount;
+    const existing = this.cards.find((card) => card.data.title === title);
+    if (existing) {
+      existing.stack += amount;
     } else {
       const card = CardIndex.Get(title);
-      if (card instanceof Card) {
-        this.cards.push(new DeckCard(card, amount, this));
-      }
+      this.cards.push(new DeckCard(card, amount, this));
     }
 
     this.onCardAdded.Call();
-    Game.RequestUpdate("deck");
+    this.onChanged.Call("deck");
   }
 
   /**
@@ -49,20 +55,21 @@ export class Deck {
    * @param amount The amount to remove
    */
   RemoveCard(title: string, amount: number) {
-    const card = this.cards.find((c) => c.data?.title === title);
+    if (!Number.isInteger(amount) || amount <= 0) return;
+    const card = this.cards.find((c) => c.data.title === title);
 
     if (!card) {
       return;
     }
 
     if (amount >= card.stack) {
-      this.cards = this.cards.filter((c) => c.data?.title !== title);
+      this.cards = this.cards.filter((c) => c.data.title !== title);
     } else {
       card.stack -= amount;
     }
 
     this.onCardRemoved.Call();
-    Game.RequestUpdate("deck");
+    this.onChanged.Call("deck");
   }
 
   /**
@@ -70,6 +77,7 @@ export class Deck {
    * @param amount The amount of choices to get
    */
   GetRandomChoices(amount: number) {
+    if (!Number.isInteger(amount) || amount <= 0) return;
     this.choices = [];
     for (let i = 0; i < amount; i++) {
       this.choices.push(CardIndex.GetRandomCard());
@@ -77,46 +85,33 @@ export class Deck {
 
     this.timesChosen += 1;
 
-    Game.RequestUpdate("choices");
+    this.onChanged.Call("choices");
   }
 
   /**
    * Returns true if a card with the title exists in the deck
    */
   Contains(title: string) {
-    const c = this.cards.find((c) => c.data?.title == title);
-    if (c) return true;
-    return false;
+    return this.cards.some((card) => card.data.title === title);
   }
 
-  /**
-   * Returns true if a card with the type exists in the deck
-   */
   ContainsType(type?: CardType) {
-    const c = this.cards.find((c) => c.data?.type == type);
-    if (c) return true;
-    return false;
+    return this.cards.some((card) => card.data.type === type);
   }
 
-  /**
-   * Will evaluate all cards in the deck
-   * @returns Sum of the cards, and the trace [numer, DeckCallTrace]
-   */
-  CalculateDeck(): [number, DeckCallTrace | null] {
-    let trace = new DeckCallTrace();
-    let sum: number = 0;
+  /** Evaluates each card once so the breakdown matches the returned sum. */
+  CalculateDeck(): [number, DeckCallTrace] {
+    const trace = new DeckCallTrace();
+    let sum = 0;
 
-    let weaknessesProcced = 0;
-    let abilitiesProcced = 0;
-    this.cards.forEach((c) => {
-      const [s, t] = c.CalculateCardMultiplier();
-      if (t) {
-        sum += s;
-        trace.cardsProcced.cards?.push(t);
-        if (t.abilities) abilitiesProcced += t?.abilities?.length;
-        if (t.weaknesses) weaknessesProcced += t?.weaknesses?.length;
-      }
-    });
+    for (const card of this.cards) {
+      const [total, result] = card.CalculateCardMultiplier();
+      sum += total;
+      trace.cardsProcced.cards.push(result);
+      trace.abilitiesProcced += result.abilities?.length ?? 0;
+      trace.weaknessesProcced += result.weaknesses?.length ?? 0;
+    }
+
     return [sum, trace];
   }
 }
@@ -136,144 +131,61 @@ export class DeckCard {
     return this.base.data;
   }
 
-  /**
-   * Calculates and gets all the traces from that card.
-   * @returns [number, CardCallTrace]
-   */
-  CalculateCardMultiplier(): [number, CardCallTrace | null] {
+  /** Returns the final multiplier and the effects that changed it. */
+  CalculateCardMultiplier(): [number, CardCallTrace] {
     const abilities: AbilityCallTrace[] = [];
-
-    let abilityProduct = 1;
-    if (this.data?.abilities) {
-      for (const ability of this.data.abilities) {
-        const [mult, trace] = this.GetAbilityMultiplier(ability);
-        abilityProduct *= mult;
-        if (trace) abilities.push(trace);
-      }
-    }
-
     const weaknesses: WeaknessCallTrace[] = [];
-    let weaknessProduct = 1;
-    if (this.data?.weaknesses) {
-      for (const weakness of this.data.weaknesses) {
-        const [mult, trace] = this.GetWeaknessMultiplier(weakness);
-        weaknessProduct *= mult;
-        if (trace) weaknesses.push(trace);
-      }
+    let total = this.data.multiplier;
+
+    for (const ability of this.data.abilities) {
+      if (ability.IsLocked(this.stack)) continue;
+      if (!this.MeetsRequirement(ability.requirementType, ability.requirement)) continue;
+      if (Math.random() >= ability.chance) continue;
+
+      total *= ability.multiplier;
+      abilities.push(new AbilityCallTrace(ability.title, ability.multiplier));
     }
 
-    let mult = this.data?.multiplier;
-    if (!mult) mult = 1;
+    for (const weakness of this.data.weaknesses) {
+      if (!this.MeetsRequirement(weakness.type, weakness.requirement)) continue;
+      if (Math.random() >= weakness.chance) continue;
 
-    const total = mult * abilityProduct * weaknessProduct;
+      total *= weakness.multiplier;
+      weaknesses.push(new WeaknessCallTrace(weakness.title, weakness.multiplier));
+    }
 
-    return [
+    const trace = new CardCallTrace(
+      this.data.title,
+      this.data.type,
+      this.data.multiplier,
       total,
-      new CardCallTrace(
-        this.data?.title ?? "",
-        this.data?.type ?? null,
-        mult,
-        total,
-        abilities,
-        weaknesses
-      ),
-    ];
+      abilities,
+      weaknesses
+    );
+    return [total, trace];
   }
 
-  private GetAbilityMultiplier(
-    ability: Ability
-  ): [number, AbilityCallTrace | null] {
-    if (ability.IsLocked(this.stack)) return [1, null];
-
-    const random = Math.random();
-
-    if (random > ability.chance) return [1, null];
-
-    let sum = ability.multiplier;
-    switch (ability.requirementType) {
+  private MeetsRequirement(
+    type: AbilityType | WeaknessType | null,
+    requirement: string | number | null
+  ): boolean {
+    switch (type) {
+      case AbilityType.Null:
+        return true;
       case AbilityType.Card:
-        if (typeof ability.abilityRequirement !== "string") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
-        }
-        if (!this.deck.Contains(ability.abilityRequirement)) sum = 0;
-        break;
-      case AbilityType.Dice:
-        if (typeof ability.abilityRequirement !== "number") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
-        }
-
-        if (!Dice.GetDice().Contains(ability.requirement)) sum = 0;
+        if (typeof requirement === "string") return this.deck.Contains(requirement);
         break;
       case AbilityType.Category:
-        if (typeof ability.abilityRequirement !== "string") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
+        if (typeof requirement === "string") {
+          return this.deck.ContainsType(CardTypeHandler.Get(requirement));
         }
-        if (
-          !this.deck.ContainsType(
-            CardTypeHandler.Get(ability.abilityRequirement)
-          )
-        )
-          sum = 0;
+        break;
+      case AbilityType.Dice:
+        if (typeof requirement === "number") return Dice.instance.Contains(requirement);
         break;
     }
 
-    return [sum, new AbilityCallTrace(ability.title, sum)];
-  }
-
-  private GetWeaknessMultiplier(
-    weakness: Weakness
-  ): [number, WeaknessCallTrace | null] {
-    const random = Math.random();
-    if (random > weakness.chance) return [1, null];
-
-    let sum = weakness.multiplier;
-    switch (weakness.type) {
-      case WeaknessType.Card:
-        if (typeof weakness.requirement !== "string") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
-        }
-        if (!this.deck.Contains(weakness.requirement)) sum = 0;
-        break;
-      case WeaknessType.Category:
-        if (typeof weakness.requirement !== "string") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
-        }
-        if (!this.deck.ContainsType(CardTypeHandler.Get(weakness.requirement)))
-          sum = 0;
-        break;
-      case WeaknessType.Dice:
-        if (typeof weakness.requirement !== "number") {
-          throw new ErrorHandler(
-            "Deck Card",
-            "Value missmatch",
-            ErrorType.Value
-          );
-        }
-        if (!Dice.GetDice().Contains(weakness.requirement)) sum = 0;
-        break;
-    }
-
-    return [sum, new WeaknessCallTrace(weakness.title, sum)];
+    throw new ErrorHandler("Deck", "Invalid requirement for " + type, ErrorType.Value);
   }
 }
 
@@ -289,28 +201,19 @@ export class DeckCallTrace {
 
   /**
    * Gets all the cards with that type from the deck call
-   * @param types What types of cards to gether
+   * @param type The card type to include
    * @returns A CardCallList with all the cards
    */
   GetOfType(type: string): CardCallList {
-    const list = new CardCallList();
-    this.cardsProcced.cards?.forEach((c) => {
-      if (c.type?.title == type) list.cards.push(c);
-    });
-
-    return list;
+    return this.GetOfTypes([type]);
   }
 
-  /**
-   * Gets all the cards with those types from the deck call
-   * @param types Array of types to gather
-   * @returns A CardCallList with all the cards
-   */
+  /** Returns matching cards in deck order, once per stack. */
   GetOfTypes(types: string[]): CardCallList {
     const list = new CardCallList();
-    types.forEach((type) => {
-      list.cards.concat(this.GetOfType(type).cards);
-    });
+    for (const card of this.cardsProcced.cards) {
+      if (card.type && types.includes(card.type.title)) list.cards.push(card);
+    }
     return list;
   }
 }

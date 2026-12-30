@@ -4,7 +4,7 @@
     "title": "Double Chance",
     "description": "20% chance to double your roll result.",
     "stackRequirement": 1,
-    "requirementType": "Card",
+    "requirementType": "Null",
     "requirement": 0,
     "type": "Roll",
     "multiplier": 2,

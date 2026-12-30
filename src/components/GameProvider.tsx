@@ -1,67 +1,45 @@
-import React, {
-  createContext,
-  useContext,
-  useState,
-  useRef,
-  useEffect,
-  ReactNode,
-} from "react";
-import { UpdateType, Game } from "./classes/Game";
+import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { Game } from "./classes/Game";
+import type { DeckUpdate } from "./classes/deck/Deck";
 
-type GameUpdateContextType = {
-  requestUpdate: (u: string) => void;
+type GameState = {
+  game: Game;
   tick: number;
-  lastUpdateType: string | null;
+  lastUpdate: DeckUpdate | null;
 };
 
-type GameContextType = {
-  game: Game | null;
-};
-
-const GameUpdateContext = createContext<GameUpdateContextType | null>(null);
-const GameContext = createContext<GameContextType | null>(null);
+const GameContext = createContext<GameState | null>(null);
 
 export function GameProvider({ children }: { children: ReactNode }) {
+  const [game] = useState(() => new Game());
   const [tick, setTick] = useState(0);
-  const lastUpdateType = useRef<string | null>(null);
-  const [game, setGame] = useState<Game | null>(null);
-
-  function requestUpdate(u: string) {
-    lastUpdateType.current = u;
-    setTick((t) => t + 1);
-  }
+  const [lastUpdate, setLastUpdate] = useState<DeckUpdate | null>(null);
 
   useEffect(() => {
-    const g = new Game();
-    setGame(g);
-    Game.requestUpdateHandler = requestUpdate;
-    return () => {
-      Game.requestUpdateHandler = null;
-      setGame(null);
-    };
-  }, []);
+    function onChange(type: DeckUpdate) {
+      setLastUpdate(type);
+      setTick((previous) => previous + 1);
+    }
+
+    game.deck.onChanged.Add(onChange);
+    return () => game.deck.onChanged.Remove(onChange);
+  }, [game]);
 
   return (
-    <GameUpdateContext.Provider
-      value={{ requestUpdate, tick, lastUpdateType: lastUpdateType.current }}>
-      <GameContext.Provider value={{ game }}>{children}</GameContext.Provider>
-    </GameUpdateContext.Provider>
+    <GameContext.Provider value={{ game, tick, lastUpdate }}>
+      {children}
+    </GameContext.Provider>
   );
 }
 
-export function useGameUpdate(type: string) {
-  const ctx = useContext(GameUpdateContext);
-  if (!ctx) throw new Error("Must be inside GameProvider");
-
-  const shouldUpdate =
-    ctx.lastUpdateType === type || ctx.lastUpdateType === "all";
-
-  return { shouldUpdate, tick: ctx.tick };
+export function useGame() {
+  const state = useContext(GameContext);
+  if (!state) throw new Error("Must be inside GameProvider");
+  return state.game;
 }
 
-export function useGame() {
-  const ctx = useContext(GameContext);
-  if (!ctx) throw new Error("Must be inside GameProvider");
-
-  return ctx.game;
+export function useGameUpdate(type: DeckUpdate) {
+  const state = useContext(GameContext);
+  if (!state) throw new Error("Must be inside GameProvider");
+  return { shouldUpdate: state.lastUpdate === type, tick: state.tick };
 }

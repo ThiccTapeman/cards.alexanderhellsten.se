@@ -1,34 +1,41 @@
-import React from "react";
+import { useState } from "react";
+import { Play } from "lucide-react";
 import { useDice } from "../../DiceContext";
-import { Plane, Play } from "lucide-react";
-import { Game } from "../../classes/Game";
-import { useGame } from "../../GameProvider";
-import { RollResult } from "@3d-dice/dice-box";
 import { Dice } from "../../classes/dice/Dice";
-import { ErrorHandler, ErrorType } from "../../classes/ErrorHandler";
 
 export function RollDiceButton() {
   const { roll } = useDice();
-  const game = useGame();
+  const [rolling, setRolling] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   async function handleRoll() {
     const dice = Dice.instance;
     if (!dice.CanRoll()) return;
 
     dice.SetCanRoll(false);
-    const results = await roll(2, "pip"); // qty, sides
+    setRolling(true);
+    setFailed(false);
 
-    const values = results.map((r) => r.value);
-    const total = results.reduce((sum, r) => sum + r.value, 0);
-
-    dice.Set(values, total);
-
-    dice.onRollCompleted.Call();
+    try {
+      dice.onRollStarted.Call();
+      const results = await roll(2, "pip");
+      const values = results.map((die) => die.value);
+      const total = values.reduce((sum, value) => sum + value, 0);
+      dice.Set(values, total);
+      dice.onRollCompleted.Call();
+    } catch (error) {
+      console.error("Could not roll the dice", error);
+      setFailed(true);
+    } finally {
+      dice.SetCanRoll(true);
+      setRolling(false);
+    }
   }
 
   return (
-    <button onClick={handleRoll}>
-      <Play></Play>
+    <button onClick={handleRoll} disabled={rolling} aria-label="Roll dice">
+      <Play />
+      {failed && <span role="alert">Roll failed. Try again.</span>}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 declare module "@3d-dice/dice-box" {
   export interface DiceBoxOptions {
+    container?: string;
     assetPath?: string;
     theme?: string;
     themeColor?: string;
@@ -25,7 +26,7 @@ declare module "@3d-dice/dice-box" {
   }
 
   export default class DiceBox {
-    constructor(selector: string, options?: DiceBoxOptions);
+    constructor(options: DiceBoxOptions);
 
     init(): Promise<void>;
 
@@ -38,7 +39,6 @@ declare module "@3d-dice/dice-box" {
 
     updateConfig(options: Partial<DiceBoxOptions>): void;
 
-    destroy(): void;
 
     onDieComplete?: (die: { sides: number | string; value: number }) => void;
     onRollComplete?: (results: RollResult[]) => void;
