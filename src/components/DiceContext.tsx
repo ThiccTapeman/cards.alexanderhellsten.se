@@ -1,6 +1,7 @@
 // DiceContext.tsx
-import React, { createContext, useContext, useRef, useEffect } from "react";
-import DiceBox, { RollResult } from "@3d-dice/dice-box";
+import React, { createContext, useContext, useRef } from "react";
+import type DiceBox from "@3d-dice/dice-box";
+import type { RollResult } from "@3d-dice/dice-box";
 
 type DiceContextType = {
   roll: (qty: number, sides: number | string) => Promise<RollResult[]>;
@@ -29,34 +30,25 @@ export const DiceProvider = ({
 }: ProviderProps) => {
   const diceRef = useRef<DiceBox | null>(null);
 
-  useEffect(() => {
+  async function roll(qty: number, sides: number | string) {
     if (!diceRef.current) {
-      const box = new DiceBox(`#${containerId}`, {
+      const { default: DiceBox } = await import("@3d-dice/dice-box");
+      const box = new DiceBox({
+        container: "#" + containerId,
         theme: "smooth-pip",
         themeColor: "#ffffff",
         scale: 6,
       });
 
-      box.init().then(() => {
-        diceRef.current = box;
-
-        if (onDieComplete) {
-          box.onDieComplete = onDieComplete;
-        }
-        if (onRollComplete) {
-          box.onRollComplete = onRollComplete;
-        }
-      });
+      await box.init();
+      diceRef.current = box;
     }
-  }, [containerId, onDieComplete, onRollComplete]);
 
-  const roll = async (qty: number, sides: number | string) => {
-    if (!diceRef.current) return [];
-    const notation = `${qty}d${sides}`;
-    const result = diceRef.current.roll(notation);
-    console.log(result);
-    return result;
-  };
+    const box = diceRef.current;
+    if (onDieComplete) box.onDieComplete = onDieComplete;
+    if (onRollComplete) box.onRollComplete = onRollComplete;
+    return box.roll(qty + "d" + sides);
+  }
 
   return (
     <DiceContext.Provider value={{ roll }}>

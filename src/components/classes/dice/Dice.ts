@@ -7,8 +7,7 @@ export class Dice {
   onRollCompleted: Action = new Action();
   onRollStarted: Action = new Action();
 
-  /* Singelton instance */
-  static instance: Dice = new Dice();
+  static readonly instance: Dice = new Dice();
 
   CanRoll() {
     return this.canRoll;
@@ -34,8 +33,6 @@ export class Dice {
    * @returns true if the number exists, false if not.
    */
   Contains(n: number) {
-    const r = this.rolls.find((r) => r == n);
-    if (r) return true;
-    return false;
+    return this.rolls.includes(n);
   }
 }
